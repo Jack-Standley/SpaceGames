@@ -52,8 +52,10 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
    <h1>Floor pool</h1>
    <p>Project the table onto the floor, point this phone's back camera at it, and shoot with a real stick.</p>
    <ul>
-    <li>Wrap the tip of your stick in bright yellow or pink tape.</li>
+    <li>Wrap the tip of your stick in neon pink tape. Skip green or orange.</li>
     <li>Keep the room lights on so the camera can see the tape.</li>
+    <li>Tape only the last inch of the stick, and keep the tip touching the floor as you shoot, like a real stroke.</li>
+    <li>Put the phone as close to straight above the table as you can.</li>
     <li>Turn the phone sideways before you start.</li>
    </ul>
    <div class="row"><button id="bCam" type="button" class="pri">Allow camera</button></div>
@@ -105,7 +107,7 @@ const KN=[[CG,0],[L/2-SG,0],[L/2+SG,0],[L-CG,0],[CG,W],[L/2-SG,W],[L/2+SG,W],[L-
 const HUE=['#f6f3ea','#f2c21b','#1d5bd0','#d4261d','#5a2b8a','#f07a1a','#138048','#7c1d1d','#151515'];
 const colorOf=n=>n>8?HUE[n-8]:HUE[n];
 const SOL=[1,2,3,4,5,6,7],STR=[9,10,11,12,13,14,15];
-const FR=46,DP=.32,EB=.95,EC=.72,VMAX=420,MINSP=25;
+const FR=46,DP=.32,EB=.95,EC=.72,VMAX=420,MINSP=25,PROCW=400,HITR=1.25*R,CALR=5*R,LOOSE=1.5;
 const CAL=[[L*.08,W*.12],[L*.92,W*.12],[L*.92,W*.88],[L*.08,W*.88]];
 const BTN={x:L*.06,y:W+M*.2,w:30,h:M*.6};
 const FELT={green:['#179560','#0b5535'],blue:['#2a78c2','#123f6b']};
@@ -115,7 +117,7 @@ let MX=null,S=1,dpr=1,VW=0,VH=0,hudH=30,lkey='';
 let phase='start',calTok=0,calDot=-1,calText='',countN=0,stickMsg='',manualPts=[];
 let stream=null,pw=0,ph=0,Hc=null,Hw=null,wxA=null,wyA=null,roi=null,tipCol=null,calKey='';
 let tip=null,hist=[],armed=false,cand=null,lbl=null,stk=null,lastBlob=null;
-let touch=null,btnHold=0,btnT=0,AC=null,sfx=0,last=0,acc=0;
+let touch=null,btnHold=0,btnT=0,AC=null,sfx=0,last=0,acc=0,fps=0,fpsN=0,fpsT=0;
 let set={felt:'green',gain:1.3,cam:false,snd:true};
 try{Object.assign(set,JSON.parse(localStorage.getItem('floorpool-set')||'{}'))}catch(e){}
 const saveSet=()=>{try{localStorage.setItem('floorpool-set',JSON.stringify(set))}catch(e){}};
@@ -252,7 +254,7 @@ function layout(){
   const w=innerWidth,h=innerHeight;if(!w||!h)return;
   VW=w;VH=h;dpr=Math.min(2,window.devicePixelRatio||1);
   cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);
-  hudH=Math.round(Math.max(28,Math.min(46,h*.08)));
+  hudH=w<640?Math.round(Math.max(54,Math.min(72,h*.09))):Math.round(Math.max(28,Math.min(46,h*.08)));
   const tw=L+2*M,th=W+2*M,port=h>w*1.05,aw=port?th:tw,ah=port?tw:th,avH=h-hudH;
   S=Math.min((w-8)/aw,(avH-8)/ah);
   const ox=(w-aw*S)/2,oy=hudH+(avH-ah*S)/2;
@@ -302,7 +304,7 @@ function buildMaps(){
 const nextFrame=()=>new Promise(r=>{if(vid.requestVideoFrameCallback)vid.requestVideoFrameCallback(()=>r());else setTimeout(r,35)});
 function procSize(){
   if(!vid.videoWidth)return false;
-  const nw=256,nh=Math.round(256*vid.videoHeight/vid.videoWidth);
+  const nw=PROCW,nh=Math.round(PROCW*vid.videoHeight/vid.videoWidth);
   if(nw!==pw||nh!==ph){pw=nw;ph=nh;pc.width=pw;pc.height=ph;mc.width=pw;mc.height=ph;Hc=null;roi=null;return true}
   return false;
 }
@@ -359,7 +361,7 @@ const STEPS={
 };
 const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function camHelp(why){
-  $('helpWhy').textContent=why;
+  $('helpWhy').textContent=/github\.io$/.test(location.hostname)?why:why+' If you opened this file inside another app\'s preview, the camera won\'t work there. Open your github.io link in Safari or Chrome instead.';
   $('helpSteps').innerHTML=STEPS[BR][1].map(s=>`<li>${esc(s)}</li>`).join('');
   $('helpAll').innerHTML=Object.entries(STEPS).filter(([k])=>k!==BR&&k!=='other').map(([,v])=>`<h3>${esc(v[0])}</h3><ol>${v[1].map(s=>`<li>${esc(s)}</li>`).join('')}</ol>`).join('');
   showScr('sHelp');
@@ -368,13 +370,18 @@ async function camState(){
   try{const p=await navigator.permissions.query({name:'camera'});return p.state}catch(e){return null}
 }
 camState().then(s=>{if(s==='granted'){$('bCam').textContent='Start camera';$('camHint').textContent='Camera access is already on.'}});
+const EMBED=(()=>{try{return window.self!==window.top}catch(e){return true}})();
+const BADPROTO=/^(blob|about|data):$/.test(location.protocol)||(location.protocol==='http:'&&!/^(localhost|127\.0\.0\.1)$/.test(location.hostname));
 async function startCam(){
   $('startErr').textContent='';
+  if(EMBED||BADPROTO){
+    $('startErr').textContent='The camera can\'t turn on inside a preview. Open your github.io link in Safari or Chrome to play with the camera.';return;
+  }
   if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
     $('startErr').textContent='The camera only works when this page is opened from its https:// link (like your github.io address) in Safari or Chrome.';return;
   }
   try{
-    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}}});
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:60,min:24}}}).catch(()=>navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}}}));
   }catch(e){
     const n=e&&e.name;
     if(n==='NotAllowedError'||n==='SecurityError'||n==='PermissionDeniedError')return camHelp('The camera is blocked for this site. Here\'s how to allow it:');
@@ -428,38 +435,54 @@ function finishCal(cams){
   buildMaps();calKey=lkey;stickCal();
 }
 async function stickCal(){
-  const tok=++calTok;phase='stick';hideOv();tipCol=null;
+  const tok=++calTok;phase='stick';hideOv();tipCol=null;if(Hc)buildMaps();
   stickMsg='Keep the circle clear';await sleep(1500);if(tok!==calTok)return;
   const bg=await avgRGB(4);if(tok!==calTok)return;
-  const cx=L/2,cy=W/2,cr=5*R,idx=[];
+  const cx=L/2,cy=W/2,cr=CALR,idx=[];
   for(let k=0;k<pw*ph;k++)if(roi[k]&&(wxA[k]-cx)**2+(wyA[k]-cy)**2<cr*cr)idx.push(k);
   if(idx.length<8)return toPlace('The table looks too small to the camera. Move the phone closer or zoom the projector out.');
   let br=0,bgc=0,bb=0;for(const k of idx){const j=k*4,s=bg[j]+bg[j+1]+bg[j+2]+1;br+=bg[j]/s;bgc+=bg[j+1]/s;bb+=bg[j+2]/s}
   br/=idx.length;bgc/=idx.length;bb/=idx.length;
-  stickMsg='Point the taped tip straight down into the circle and hold it still';
+  const ask='Touch the taped tip to the floor inside the circle and hold it still';
+  stickMsg=ask;
   let since=0,rs=[],gs=[],bs=[];const t0=performance.now();
   while(performance.now()-t0<25000){
     if(tok!==calTok)return;
     await nextFrame();const d=grab();if(!d)continue;
     let n=0;const fr=[],fg=[],fb=[];
     for(const k of idx){const j=k*4,dr=d[j]-bg[j],dg=d[j+1]-bg[j+1],db=d[j+2]-bg[j+2];
-      if(dr*dr+dg*dg+db*db<40*40)continue;
+      if(dr*dr+dg*dg+db*db<28*28)continue;
       const s=d[j]+d[j+1]+d[j+2]+1,q=(d[j]/s-br)**2+(d[j+1]/s-bgc)**2+(d[j+2]/s-bb)**2;
-      if(q<.05*.05)continue;n++;fr.push(d[j]);fg.push(d[j+1]);fb.push(d[j+2])}
-    if(n>=3){if(!since){since=performance.now();rs=[];gs=[];bs=[]}rs.push(...fr);gs.push(...fg);bs.push(...fb);stickMsg='Hold still';
-      if(performance.now()-since>1200)break}
-    else{since=0;stickMsg='Point the taped tip straight down into the circle and hold it still'}
+      if(q<.03*.03)continue;n++;fr.push(d[j]);fg.push(d[j+1]);fb.push(d[j+2])}
+    if(n>=2){if(!since){since=performance.now();rs=[];gs=[];bs=[]}rs.push(...fr);gs.push(...fg);bs.push(...fb);stickMsg='Hold still';
+      if(performance.now()-since>800)break}
+    else{since=0;stickMsg=ask}
   }
-  if(!since||rs.length<5)return toPlace('The camera couldn\'t find the tape. Use brighter tape (yellow or pink), turn the room lights on, and try again.');
-  const med=a=>{a.sort((x,y)=>x-y);return a[a.length>>1]};
+  if(!since||rs.length<4)return toPlace('The camera couldn\'t find the tip. Wrap it in neon pink tape, turn the room lights on, and try again.');
+  const med=a=>a.slice().sort((x,y)=>x-y)[a.length>>1];
   const r=med(rs),g=med(gs),b=med(bs),s=r+g+b+1,c=[r/s,g/s,b/s];
   const dist=Math.hypot(c[0]-br,c[1]-bgc,c[2]-bb);
-  tipCol={c,s,tol:Math.max(.035,Math.min(.1,dist*.45))};
-  try{localStorage.setItem('floorpool-cal',JSON.stringify({lk:lkey,pw,ph,Hc,Hw,tipCol}))}catch(e){}
+  // spread of the tip's own color, so the match is as loose as the tip needs and no looser
+  let sd=0;for(let i=0;i<rs.length;i++){const t=rs[i]+gs[i]+bs[i]+1;sd+=(rs[i]/t-c[0])**2+(gs[i]/t-c[1])**2+(bs[i]/t-c[2])**2}
+  sd=Math.sqrt(sd/rs.length);
+  let tol=Math.max(.04,Math.min(.11,dist*.8,Math.max(dist*.5,sd*2.5)));
+  // check the color against the whole empty table: tighten until almost nothing there matches
+  const lmin=Math.max(30,s*.22),lmax=s*3.2+60;let nroi=0;for(let k=0;k<pw*ph;k++)if(roi[k])nroi++;
+  const clash=t=>{let m=0;const l2=(t*LOOSE)**2;for(let k=0;k<pw*ph;k++){if(!roi[k])continue;const j=k*4,ss=bg[j]+bg[j+1]+bg[j+2]+1;
+    if(ss<lmin||ss>lmax)continue;if((bg[j]/ss-c[0])**2+(bg[j+1]/ss-c[1])**2+(bg[j+2]/ss-c[2])**2<l2)m++}return m};
+  const lim=Math.max(6,nroi*.002);
+  while(tol>.03&&clash(tol)>lim)tol*=.85;
+  // spots of the table that still look like the tip (brown rails for a finger, say) are ignored
+  const ign=[],l2f=(tol*LOOSE)**2;
+  for(let k=0;k<pw*ph;k++){if(!roi[k])continue;const j=k*4,ss=bg[j]+bg[j+1]+bg[j+2]+1;
+    if(ss<lmin||ss>lmax)continue;if((bg[j]/ss-c[0])**2+(bg[j+1]/ss-c[1])**2+(bg[j+2]/ss-c[2])**2<l2f){ign.push(k);roi[k]=0}}
+  if(ign.length>lim)msg='The tip\'s color is close to parts of the table, so those spots are ignored. Neon pink tape will track much better.';
+  tipCol={c,s,tol};
+  try{localStorage.setItem('floorpool-cal',JSON.stringify({lk:lkey,pw,ph,Hc,Hw,tipCol,ign}))}catch(e){}
   stickMsg='';startPlay();
 }
 function useSaved(){
-  try{const sv=JSON.parse(localStorage.getItem('floorpool-cal'));Hc=sv.Hc;Hw=sv.Hw;tipCol=sv.tipCol;buildMaps();calKey=lkey;startPlay()}
+  try{const sv=JSON.parse(localStorage.getItem('floorpool-cal'));Hc=sv.Hc;Hw=sv.Hw;tipCol=sv.tipCol;buildMaps();if(Array.isArray(sv.ign))for(const k of sv.ign)if(k>=0&&k<roi.length)roi[k]=0;calKey=lkey;startPlay()}
   catch(e){toPlace('The saved setup couldn\'t load. Calibrate again.')}
 }
 function startPlay(){
@@ -474,42 +497,62 @@ function status(){
 
 /* ---------- tip tracking ---------- */
 function detect(d){
-  const n=pw*ph,{c,s,tol}=tipCol,t2=tol*tol,smin=Math.max(40,s*.35),smax=s*2.6+40;
+  // two levels: "sure" pixels match the tip color closely; "maybe" pixels match loosely.
+  // A blob counts only if it has a sure pixel, but maybe pixels join it, so a blurred or
+  // tinted tip (fast stroke, projector light on it) still holds together.
+  const n=pw*ph,{c,s,tol}=tipCol,t2=tol*tol,l2=(tol*LOOSE)**2;
+  const smin=Math.max(40,s*.35),smax=s*2.6+40,lmin=Math.max(30,s*.22),lmax=s*3.2+60;
   const ex=balls.filter(b=>b.on&&b.n).map(b=>[b.x,b.y]),er=(R*1.2)**2;
   cand.fill(0);let cnt=0;
   for(let k=0;k<n;k++){
     if(!roi[k])continue;
     const j=k*4,r=d[j],g=d[j+1],b=d[j+2],ss=r+g+b+1;
-    if(ss<smin||ss>smax)continue;
-    const dr=r/ss-c[0],dg=g/ss-c[1],db=b/ss-c[2];
-    if(dr*dr+dg*dg+db*db>t2)continue;
+    if(ss<lmin||ss>lmax)continue;
+    const dr=r/ss-c[0],dg=g/ss-c[1],db=b/ss-c[2],q=dr*dr+dg*dg+db*db;
+    if(q>l2)continue;
     const wx=wxA[k],wy=wyA[k];let bad=false;
     for(const e of ex)if((wx-e[0])**2+(wy-e[1])**2<er){bad=true;break}
-    if(bad)continue;cand[k]=1;cnt++;
+    if(bad)continue;
+    if(q<=t2&&ss>=smin&&ss<=smax){cand[k]=2;cnt++}else cand[k]=1;
   }
-  if(cnt<2)return null;
+  if(cnt<1)return null;
   lbl.fill(0);let id=0,best=null;
   for(let k=0;k<n;k++){
-    if(!cand[k]||lbl[k])continue;id++;
-    let sp=0,cntb=0,sx=0,sy=0;stk[sp++]=k;lbl[k]=id;
-    while(sp){const q=stk[--sp];cntb++;sx+=wxA[q];sy+=wyA[q];
+    if(cand[k]!==2||lbl[k])continue;id++;
+    let sp=0,cntb=0,sure=0,sx=0,sy=0,x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;stk[sp++]=k;lbl[k]=id;
+    while(sp){const q=stk[--sp];cntb++;if(cand[q]===2)sure++;const qx=wxA[q],qy=wyA[q];sx+=qx;sy+=qy;
+      if(qx<x0)x0=qx;if(qx>x1)x1=qx;if(qy<y0)y0=qy;if(qy>y1)y1=qy;
       const x=q%pw;
       if(x>0&&cand[q-1]&&!lbl[q-1]){lbl[q-1]=id;stk[sp++]=q-1}
       if(x<pw-1&&cand[q+1]&&!lbl[q+1]){lbl[q+1]=id;stk[sp++]=q+1}
       if(q>=pw&&cand[q-pw]&&!lbl[q-pw]){lbl[q-pw]=id;stk[sp++]=q-pw}
       if(q<n-pw&&cand[q+pw]&&!lbl[q+pw]){lbl[q+pw]=id;stk[sp++]=q+pw}}
-    if(cntb<2)continue;
-    const bx=sx/cntb,by=sy/cntb;let score=cntb;
+    if(cntb<2&&sure<1)continue;
+    if(x1-x0>8*R||y1-y0>8*R)continue; // far bigger than a tip, even a blurred one: part of the table
+    const bx=sx/cntb,by=sy/cntb;let score=sure+(cntb-sure)*.35;
     if(tip&&performance.now()-tip.t<400)score/=1+Math.hypot(bx-tip.x,by-tip.y)/(12*R);
-    if(!best||score>best.score)best={x:bx,y:by,n:cntb,score};
+    if(!best||score>best.score)best={x:bx,y:by,n:cntb,score,id};
+  }
+  // moving fast, the tape smears into a streak: its front end is where the tip really is now
+  if(best&&hist.length>=2){
+    const v=vel(),sp=Math.hypot(v.x,v.y);
+    if(sp>40){
+      const ux=v.x/sp,uy=v.y/sp;let mx=-1e9;
+      for(let k=0;k<n;k++)if(lbl[k]===best.id){const pj=(wxA[k]-best.x)*ux+(wyA[k]-best.y)*uy;if(pj>mx)mx=pj}
+      if(mx>R*.3){const sh=Math.min(mx*.85,3*R);best.x+=ux*sh;best.y+=uy*sh}
+    }
   }
   return best;
 }
 function vel(now){
   if(hist.length<2)return{x:0,y:0};
-  const b=hist[hist.length-1];let a=hist[hist.length-2];
-  for(let i=hist.length-2;i>=0;i--){if(b.t-hist[i].t>110)break;a=hist[i]}
-  const dt=(b.t-a.t)/1000;return dt>0?{x:(b.x-a.x)/dt,y:(b.y-a.y)/dt}:{x:0,y:0};
+  // straight-line fit through the last ~130 ms of tip positions: steadier aim than two points
+  const b=hist[hist.length-1],pts=[];
+  for(let i=hist.length-1;i>=0;i--){if(b.t-hist[i].t>130)break;pts.push(hist[i])}
+  if(pts.length<3){const a=hist[hist.length-2],dt=(b.t-a.t)/1000;return dt>0?{x:(b.x-a.x)/dt,y:(b.y-a.y)/dt}:{x:0,y:0}}
+  let mt=0,mx=0,my=0;for(const p of pts){mt+=p.t;mx+=p.x;my+=p.y}mt/=pts.length;mx/=pts.length;my/=pts.length;
+  let stt=0,stx=0,sty=0;for(const p of pts){const d=p.t-mt;stt+=d*d;stx+=d*(p.x-mx);sty+=d*(p.y-my)}
+  return stt>0?{x:stx/stt*1000,y:sty/stt*1000}:{x:0,y:0};
 }
 function segDist(ax,ay,bx,by,px,py){
   const dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy;let t=l2?((px-ax)*dx+(py-ay)*dy)/l2:0;t=Math.max(0,Math.min(1,t));
@@ -530,16 +573,18 @@ function onTip(p,now){
     if(G.inHand&&dc<1.9*R&&sp<30){place(p.x,p.y);return}
     if(armed&&hist.length>=2&&sp>MINSP){
       const a=hist[hist.length-2];
-      if(segDist(a.x,a.y,p.x,p.y,c.x,c.y)<1.8*R&&v.x*(c.x-a.x)+v.y*(c.y-a.y)>0){fire(v.x,v.y,sp*set.gain);return}
+      if(segDist(a.x,a.y,p.x,p.y,c.x,c.y)<HITR&&v.x*(c.x-a.x)+v.y*(c.y-a.y)>0){fire(v.x,v.y,sp*set.gain);return}
     }
-  }else if(armed&&tip&&now-tip.t<170&&sp>MINSP*1.4){
-    const ax=tip.x+v.x*.17,ay=tip.y+v.y*.17;
-    if(segDist(tip.x,tip.y,ax,ay,c.x,c.y)<1.8*R&&v.x*(c.x-tip.x)+v.y*(c.y-tip.y)>0)fire(v.x,v.y,sp*set.gain);
+  }else if(armed&&tip&&now-tip.t<250&&sp>MINSP*1.2){
+    // the tip often blurs out of sight right at the hit: carry its last motion forward
+    const ax=tip.x+v.x*.25,ay=tip.y+v.y*.25;
+    if(segDist(tip.x,tip.y,ax,ay,c.x,c.y)<HITR&&v.x*(c.x-tip.x)+v.y*(c.y-tip.y)>0)fire(v.x,v.y,sp*set.gain);
   }
 }
 function detLoop(){
   const go=()=>{if(vid.requestVideoFrameCallback)vid.requestVideoFrameCallback(cb);else setTimeout(cb,33)};
   const cb=()=>{
+    const t=performance.now();fpsN++;if(t-fpsT>1000){fps=Math.round(fpsN*1000/(t-fpsT));fpsN=0;fpsT=t}
     try{
       if((phase==='play'||phase==='stickdone')&&tipCol&&roi){
         const d=grab();if(d){const p=detect(d);lastBlob=p;onTip(p,performance.now());if(set.cam)debugMask()}
@@ -616,18 +661,23 @@ function marks(active){
   });
   screenT();CAL.forEach(([x,y],i)=>{const[sx,sy]=scr(x+6,y-5);txt(String(i+1),sx,sy,Math.max(14,S*5),'center',active==null||active===i?'#fff':'rgba(255,255,255,.35)')});
 }
+function fitTxt(s,x,y,max,fs,al,col){
+  ctx.font=`600 ${fs}px system-ui,sans-serif`;const w=ctx.measureText(s).width;
+  txt(s,x,y,w>max?Math.max(10,fs*max/w):fs,al,col);
+}
 function hud(){
-  screenT();const fs=Math.max(13,Math.min(22,hudH*.48)),y=hudH/2;
+  screenT();const narrow=VW<640,fs=narrow?Math.max(13,Math.min(18,hudH*.28)):Math.max(13,Math.min(22,hudH*.48));
+  const y1=narrow?hudH*.3:hudH/2,y2=narrow?hudH*.74:hudH/2;
+  const lw=narrow?(VW-110)/2:VW*.22;
   if(mode==='8ball'&&G){
     for(const p of[0,1]){
       const g=G.groups[p],set2=g?(g==='solid'?SOL:STR):[],rem=set2.filter(n=>byN(n).on).length;
       const label=`${name(p)}${g?` · ${g==='solid'?'Solids':'Stripes'} ${rem||'· on the 8'}`:''}`;
-      txt(label,p?VW-90:12,y,fs,p?'right':'left',G.cur===p&&!over?'#62b4ff':'rgba(244,239,228,.55)');
+      fitTxt(label,p?(narrow?VW-100:VW-90):12,y1,lw,fs,p?'right':'left',G.cur===p&&!over?'#62b4ff':'rgba(244,239,228,.55)');
     }
-  }else txt(`Practice · ${left()} left`,12,y,fs,'left','#f4efe4');
+  }else fitTxt(`Practice · ${left()} left`,12,y1,lw,fs,'left','#f4efe4');
   const m=msg||(G?status():'');
-  if(m){ctx.font=`600 ${fs}px system-ui,sans-serif`;const w=ctx.measureText(m).width;
-    const tw=Math.min(w,VW*.5);txt(m.length>70?m.slice(0,68)+'…':m,VW/2,y,Math.min(fs,fs*VW*.5/Math.max(w,1)),'center','#fff');void tw}
+  if(m)fitTxt(m,narrow?12:VW/2,y2,narrow?VW-24:VW-2*lw-140,fs,narrow?'left':'center','#fff');
 }
 function floorButton(){
   world();ctx.fillStyle='rgba(0,0,0,.45)';rr(BTN.x,BTN.y,BTN.w,BTN.h,2);ctx.fill();
@@ -651,7 +701,7 @@ function draw(now){
     return;
   }
   if(phase==='stick'){
-    world();ctx.strokeStyle='#fff';ctx.lineWidth=1.2;ctx.beginPath();ctx.arc(L/2,W/2,5*R,0,7);ctx.stroke();
+    world();ctx.strokeStyle='#fff';ctx.lineWidth=1.2;ctx.beginPath();ctx.arc(L/2,W/2,CALR,0,7);ctx.stroke();
     screenT();txt(stickMsg,VW/2,hudH/2,Math.max(14,Math.min(22,hudH*.5)),'center','#fff');return;
   }
   const aimOK=canShoot();
@@ -664,13 +714,21 @@ function draw(now){
   for(const b of balls)if(!b.on)ball(b);
   for(const b of balls)if(b.on)ball(b);
   if(stream&&roi)floorButton();
-  if(tip&&now-tip.t<350&&phase==='play'){world();ctx.strokeStyle='#62b4ff';ctx.lineWidth=.6;ctx.beginPath();ctx.arc(tip.x,tip.y,R*1.6,0,7);ctx.stroke()}
+  if(tip&&now-tip.t<350&&phase==='play'){
+    // small, exact marker where the camera sees the tip; it turns green when it touches the cue ball
+    const c=balls[0],touch=c.on&&Math.hypot(tip.x-c.x,tip.y-c.y)<HITR,col=touch?'#3dff7a':'#62e8ff';
+    world();ctx.strokeStyle=col;ctx.lineWidth=.5;ctx.beginPath();
+    ctx.moveTo(tip.x-R*1.1,tip.y);ctx.lineTo(tip.x-R*.45,tip.y);ctx.moveTo(tip.x+R*.45,tip.y);ctx.lineTo(tip.x+R*1.1,tip.y);
+    ctx.moveTo(tip.x,tip.y-R*1.1);ctx.lineTo(tip.x,tip.y-R*.45);ctx.moveTo(tip.x,tip.y+R*.45);ctx.lineTo(tip.x,tip.y+R*1.1);ctx.stroke();
+    ctx.fillStyle=col;ctx.beginPath();ctx.arc(tip.x,tip.y,R*.28,0,7);ctx.fill();
+  }
   if(touch&&touch.k==='aim'&&aimOK){screenT();const p=Math.min(1,touch.len/(.35*Math.min(VW,VH)));ctx.fillStyle='rgba(98,180,255,.8)';ctx.fillRect(12,VH-18,(VW-24)*p,6)}
   hud();
   if(set.cam&&stream&&pw){
     screenT();const w=Math.min(VW*.3,260),h=w*ph/pw,x=8,y=hudH+4;
     ctx.globalAlpha=.9;ctx.drawImage(pc,x,y,w,h);if(roi&&tipCol)ctx.drawImage(mc,x,y,w,h);ctx.globalAlpha=1;
     ctx.strokeStyle='#fff';ctx.lineWidth=1;ctx.strokeRect(x,y,w,h);
+    txt(`Camera: ${fps} frames a second`,x+6,y+h+12,13,'left','#fff');
     if(Hw){ctx.strokeStyle='#62b4ff';ctx.beginPath();[[0,0],[L,0],[L,W],[0,W],[0,0]].forEach(([a,b],i)=>{const[u,v]=hap(Hw,a,b);const px=x+u/pw*w,py=y+v/ph*h;i?ctx.lineTo(px,py):ctx.moveTo(px,py)});ctx.stroke()}
   }
 }
